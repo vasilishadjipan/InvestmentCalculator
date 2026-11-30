@@ -194,7 +194,7 @@ class InvestmentViewModel : ViewModel() {
     }
 
     fun resetToDefaults() {
-        AnalyticsHelper.logResetClicked()
+        AnalyticsHelper.logResetClicked(_uiState.value.input.mode.title)
         edit { InvestmentUiState(input = InvestmentInput(mode = it.input.mode),
             calculationId = it.calculationId) }
     }

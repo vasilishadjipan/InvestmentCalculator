@@ -22,13 +22,17 @@ object AnalyticsHelper {
     }
 
     fun logCalculateClicked(modeName: String) {
+        logModeClick("calculate_clicked", modeName)
+    }
+
+    fun logResetClicked(modeName: String) {
+        logModeClick("reset_clicked", modeName)
+    }
+
+    private fun logModeClick(eventName: String, modeName: String) {
         val bundle = Bundle().apply {
             putString("calculation_mode", modeName)
         }
-        firebaseAnalytics?.logEvent("calculate_clicked", bundle)
-    }
-
-    fun logResetClicked() {
-        firebaseAnalytics?.logEvent("reset_clicked", Bundle.EMPTY)
+        firebaseAnalytics?.logEvent(eventName, bundle)
     }
 }
