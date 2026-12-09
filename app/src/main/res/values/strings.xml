@@ -1,5 +1,7 @@
 <resources>
     <string name="app_name">Investment Calculator</string>
+    <string name="ad_privacy_options">Privacy options</string>
+    <string name="more_options">More options</string>
     <string name="schedule_more_left">More columns to the left</string>
     <string name="schedule_more_right">More columns to the right</string>
     <string name="action_go">Go</string>

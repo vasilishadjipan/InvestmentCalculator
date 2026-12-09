@@ -13,9 +13,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.withResumed
 import com.vasilis.investmentcalculator.ui.theme.InvestmentCalculatorTheme
 import com.google.android.gms.ads.AdError
 import com.google.android.gms.ads.AdRequest
@@ -23,6 +26,10 @@ import com.google.android.gms.ads.FullScreenContentCallback
 import com.google.android.gms.ads.LoadAdError
 import com.google.android.gms.ads.MobileAds
 import com.google.android.gms.ads.appopen.AppOpenAd
+import com.google.android.ump.ConsentInformation
+import com.google.android.ump.ConsentRequestParameters
+import com.google.android.ump.UserMessagingPlatform
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
 
@@ -41,6 +48,9 @@ class MainActivity : ComponentActivity() {
 
         // App Open ads expire after 4 hours.
         private const val AD_EXPIRY_MS = 4 * 60 * 60 * 1000L
+
+        private var isMobileAdsInitialized by mutableStateOf(false)
+        private var isInitializingAds = false
     }
 
     private var appOpenAd: AppOpenAd? = null
@@ -48,8 +58,13 @@ class MainActivity : ComponentActivity() {
 
     private var isLoadingAd = false
     private var isShowingAd = false
-    private var isMobileAdsInitialized = false
-    private var isInitializingAds = false
+    private lateinit var consentInformation: ConsentInformation
+    private var consentRequested = false
+    private var retryConsentOnForeground = false
+    private var canRequestAds by mutableStateOf(false)
+    private var privacyOptionsRequired by mutableStateOf(false)
+    private var consentFlowInProgress by mutableStateOf(false)
+    private var adLoadGeneration = 0
 
     private var isAppForeground = false
 
@@ -78,6 +93,10 @@ class MainActivity : ComponentActivity() {
             if (isShowingAd) return
             hasShownAdThisForeground = false
 
+            if (retryConsentOnForeground && showAds) {
+                requestConsent()
+            }
+
             if (isMobileAdsInitialized && showAds) {
                 if (isAdAvailable()) {
                     showAppOpenAd()
@@ -103,6 +122,7 @@ class MainActivity : ComponentActivity() {
         }
 
         AnalyticsHelper.init(applicationContext)
+        consentInformation = UserMessagingPlatform.getConsentInformation(applicationContext)
 
         // Register once to observe app-level foreground/background changes.
         ProcessLifecycleOwner.get().lifecycle
@@ -121,33 +141,119 @@ class MainActivity : ComponentActivity() {
                             onShowAdsChanged = { showAds = it },
                             onContinueClicked = {
                                 hasChosenAdsPreference = true
-                                if (showAds) {
-                                    setupAds()
-                                }
                             }
                         )
                     } else {
                         LaunchedEffect(showAds) {
-                            if (showAds) setupAds()
+                            if (showAds) requestConsent()
                         }
-                        InvestmentCalculatorScreen(showAds = showAds)
+                        val adsReady = showAds && canRequestAds && isMobileAdsInitialized &&
+                            !consentFlowInProgress
+                        LaunchedEffect(adsReady) {
+                            if (adsReady) loadAppOpenAd()
+                        }
+                        InvestmentCalculatorScreen(
+                            showAds = adsReady,
+                            onPrivacyOptionsClicked = if (privacyOptionsRequired) {
+                                ::showPrivacyOptions
+                            } else {
+                                null
+                            },
+                            privacyOptionsEnabled = !consentFlowInProgress
+                        )
                     }
                 }
             }
         }
     }
 
-    private fun setupAds() {
-        if (isMobileAdsInitialized || isInitializingAds) return
+    private fun requestConsent() {
+        if (consentFlowInProgress || isFinishing || isDestroyed) return
+        if (consentRequested && !retryConsentOnForeground) return
+        consentRequested = true
+        retryConsentOnForeground = false
+        consentFlowInProgress = true
+        invalidateAppOpenAd()
+
+        consentInformation.requestConsentInfoUpdate(
+            this,
+            ConsentRequestParameters.Builder().build(),
+            ::loadRequiredConsentForm,
+            { error ->
+                Log.w(TAG, "Consent update failed: ${error.message}")
+                retryConsentOnForeground = true
+                finishConsentFlow()
+            }
+        )
+    }
+
+    private fun loadRequiredConsentForm() {
+        if (isFinishing || isDestroyed) return
+        if (consentInformation.consentStatus != ConsentInformation.ConsentStatus.REQUIRED) {
+            finishConsentFlow()
+            return
+        }
+        if (!consentInformation.isConsentFormAvailable) {
+            finishStartupConsentForm("Required consent form is unavailable")
+            return
+        }
+
+        UserMessagingPlatform.loadConsentForm(
+            this,
+            { form ->
+                lifecycleScope.launch {
+                    lifecycle.withResumed {
+                        if (!isFinishing) {
+                            form.show(this@MainActivity) { error ->
+                                finishStartupConsentForm(error?.message)
+                            }
+                        }
+                    }
+                }
+            },
+            { error -> finishStartupConsentForm(error.message) }
+        )
+    }
+
+    private fun finishStartupConsentForm(errorMessage: String?) {
+        errorMessage?.let { Log.w(TAG, "Consent form failed: $it") }
+        retryConsentOnForeground = errorMessage != null
+        finishConsentFlow()
+    }
+
+    private fun showPrivacyOptions() {
+        if (consentFlowInProgress || isFinishing || isDestroyed) return
+        consentFlowInProgress = true
+        invalidateAppOpenAd()
+        UserMessagingPlatform.showPrivacyOptionsForm(this) { error ->
+            error?.let { Log.w(TAG, "Privacy options form failed: ${it.message}") }
+            finishConsentFlow()
+        }
+    }
+
+    private fun invalidateAppOpenAd() {
+        appOpenAd = null
+        adLoadGeneration++
+        isLoadingAd = false
+    }
+
+    private fun finishConsentFlow() {
+        if (isFinishing || isDestroyed) return
+        consentFlowInProgress = false
+        updateAdEligibility()
+    }
+
+    private fun updateAdEligibility() {
+        canRequestAds = consentInformation.canRequestAds()
+        privacyOptionsRequired = consentInformation.privacyOptionsRequirementStatus ==
+            ConsentInformation.PrivacyOptionsRequirementStatus.REQUIRED
+        if (!showAds || !canRequestAds || isMobileAdsInitialized || isInitializingAds) return
         isInitializingAds = true
+        val mainExecutor = ContextCompat.getMainExecutor(applicationContext)
         MobileAds.initialize(applicationContext) {
-            runOnUiThread {
+            mainExecutor.execute {
                 isInitializingAds = false
                 isMobileAdsInitialized = true
-                if (isDestroyed) return@runOnUiThread
-                if (showAds) {
-                    loadAppOpenAd()
-                }
             }
         }
     }
@@ -156,12 +262,13 @@ class MainActivity : ComponentActivity() {
      * Preloads for a future foreground transition. Loading never interrupts input.
      */
     private fun loadAppOpenAd() {
-        if (!showAds) return
+        if (!showAds || !canRequestAds || consentFlowInProgress) return
         if (!isMobileAdsInitialized) return
         if (isLoadingAd) return
         if (isAdAvailable()) return
 
         isLoadingAd = true
+        val loadGeneration = adLoadGeneration
 
         val request = AdRequest.Builder().build()
 
@@ -174,16 +281,14 @@ class MainActivity : ComponentActivity() {
                 override fun onAdLoaded(ad: AppOpenAd) {
                     Log.d(TAG, "App Open ad loaded")
 
-                    if (isDestroyed) return
+                    if (isDestroyed || loadGeneration != adLoadGeneration) return
                     appOpenAd = ad
                     adLoadTime = System.currentTimeMillis()
                     isLoadingAd = false
-
-                    // Only the foreground transition may show an already cached ad.
-                    if (isDestroyed) appOpenAd = null
                 }
 
                 override fun onAdFailedToLoad(error: LoadAdError) {
+                    if (isDestroyed || loadGeneration != adLoadGeneration) return
                     Log.e(TAG, "Failed to load App Open ad: ${error.message}")
 
                     isLoadingAd = false
@@ -197,7 +302,7 @@ class MainActivity : ComponentActivity() {
      * Shows at most one App Open ad per foreground session.
      */
     private fun showAppOpenAd() {
-        if (!showAds) return
+        if (!showAds || !canRequestAds || consentFlowInProgress) return
         if (!isAppForeground) return
         if (isShowingAd) return
         if (hasShownAdThisForeground) return

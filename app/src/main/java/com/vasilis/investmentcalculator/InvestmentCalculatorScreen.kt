@@ -1,5 +1,6 @@
 package com.vasilis.investmentcalculator
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.Box
@@ -16,24 +17,38 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalLocale
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.vasilis.investmentcalculator.ui.components.AdBanner
 import com.vasilis.investmentcalculator.ui.components.GrowthBarChart
@@ -43,11 +58,14 @@ import com.vasilis.investmentcalculator.ui.components.ModeTabSelector
 import com.vasilis.investmentcalculator.ui.components.ResultSummaryCard
 import com.vasilis.investmentcalculator.ui.components.ScheduleTable
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun InvestmentCalculatorScreen(
-    showAds: Boolean = true,
+    showAds: Boolean = false,
     modifier: Modifier = Modifier,
-    viewModel: InvestmentViewModel = viewModel()
+    viewModel: InvestmentViewModel = viewModel(),
+    onPrivacyOptionsClicked: (() -> Unit)? = null,
+    privacyOptionsEnabled: Boolean = true
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val scrollState = rememberScrollState()
@@ -73,6 +91,59 @@ fun InvestmentCalculatorScreen(
     LaunchedEffect(uiState.input.mode) { scrollState.scrollTo(0) }
 
     Scaffold(
+        topBar = {
+            TopAppBar(
+                title = {
+                    Text(
+                        text = stringResource(R.string.app_name),
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                },
+                expandedHeight = 48.dp,
+                actions = {
+                    if (onPrivacyOptionsClicked != null) {
+                        var menuExpanded by remember { mutableStateOf(false) }
+                        val menuLabel = stringResource(R.string.more_options)
+                        val iconColor = MaterialTheme.colorScheme.onSurface
+                        Box {
+                            IconButton(
+                                onClick = { menuExpanded = true },
+                                modifier = Modifier.semantics { contentDescription = menuLabel }
+                            ) {
+                                Canvas(Modifier.size(24.dp)) {
+                                    for (offset in -1..1) {
+                                        drawCircle(
+                                            color = iconColor,
+                                            radius = 2.dp.toPx(),
+                                            center = Offset(
+                                                center.x,
+                                                center.y + offset * 6.dp.toPx()
+                                            )
+                                        )
+                                    }
+                                }
+                            }
+                            DropdownMenu(
+                                expanded = menuExpanded,
+                                onDismissRequest = { menuExpanded = false }
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.ad_privacy_options)) },
+                                    enabled = privacyOptionsEnabled,
+                                    onClick = {
+                                        menuExpanded = false
+                                        onPrivacyOptionsClicked()
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+            )
+        },
         bottomBar = {
             if (showAds) {
                 Column {
@@ -89,7 +160,6 @@ fun InvestmentCalculatorScreen(
                 .padding(innerPadding)
                 .imePadding()
         ) {
-            // Mode Tabs
             ModeTabSelector(
                 selectedMode = uiState.input.mode,
                 onModeSelected = { viewModel.updateMode(it) }
@@ -106,7 +176,7 @@ fun InvestmentCalculatorScreen(
                 Text(
                     text = uiState.input.mode.description,
                     style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight. Bold,
+                    fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
 
@@ -145,7 +215,10 @@ fun InvestmentCalculatorScreen(
                         modifier = Modifier.weight(1f),
                         shape = RoundedCornerShape(12.dp)
                     ) {
-                        Text(text = if (uiState.isCalculating) "Calculating…" else "Calculate", fontWeight = FontWeight.Bold)
+                        Text(
+                            text = if (uiState.isCalculating) "Calculating…" else "Calculate",
+                            fontWeight = FontWeight.Bold
+                        )
                     }
 
                     OutlinedButton(

@@ -13,8 +13,8 @@ android {
         applicationId = "com.vasilis.investmentcalculator"
         minSdk = 24
         targetSdk = 37
-        versionCode = 14
-        versionName = "1.0.2"
+        versionCode = 15
+        versionName = "1.0.3"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -61,6 +61,7 @@ dependencies {
     implementation(libs.firebase.ai)
     implementation(libs.vico.compose)
     implementation(libs.play.services.ads)
+    implementation(libs.user.messaging.platform)
     implementation(libs.androidx.lifecycle.process)
     testImplementation(libs.junit)
     androidTestImplementation(platform(libs.androidx.compose.bom))
